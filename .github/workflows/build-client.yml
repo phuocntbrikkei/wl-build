@@ -3,7 +3,8 @@ name: Build Client (Wails)
 # Repo wl-build = chỉ source Client (Rikkei LMS Connect). Tự build Windows/MacOS/Linux
 # mỗi lần push lên main, chạy tay được (Actions -> Run workflow); push tag vX.Y.Z thì
 # tạo thêm GitHub Release kèm file cài. Rikkei IDE build ở repo wl-ide-build.
-# File này được make-wl-build.ps1 chép từ .github/wl/ của repo chính — sửa ở đó.
+# File này được make-wl-build.ps1 chép từ .github/wl/ của repo lms-connect-client — sửa ở đó.
+# Trong repo wl-build, source Client nằm ở thư mục client/ (make-wl-build.ps1 chép gốc repo vào đó).
 on:
   push:
     branches: [main]
@@ -24,7 +25,7 @@ jobs:
         include:
           - os: windows-latest
             name: windows
-          - os: macos-14 # Apple Silicon; build.sh build UNIVERSAL nên chạy cả máy Intel
+          - os: macos-15 # Apple Silicon (macos-14 GitHub đã ngừng cấp); build.sh build UNIVERSAL nên chạy cả máy Intel
             name: macos
           - os: ubuntu-latest
             name: linux

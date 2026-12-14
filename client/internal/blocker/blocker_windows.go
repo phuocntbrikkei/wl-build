@@ -23,11 +23,13 @@ var (
 	procGetWindow                = user32.NewProc("GetWindow")
 	procGetWindowLongW           = user32.NewProc("GetWindowLongW")
 	procGetAncestor              = user32.NewProc("GetAncestor")
+	procEnumChildWindows         = user32.NewProc("EnumChildWindows")
 
 	dwmapi                    = syscall.NewLazyDLL("dwmapi.dll")
 	procDwmGetWindowAttribute = dwmapi.NewProc("DwmGetWindowAttribute")
 
-	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+	kernel32                       = syscall.NewLazyDLL("kernel32.dll")
+	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
 )
 
 const (
@@ -143,6 +145,15 @@ var enumWindowsCallback = syscall.NewCallback(func(hwnd uintptr, lParam uintptr)
 	procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
 
 	procName := enumProcessMap[pid]
+	// Ứng dụng Store (UWP) vẽ trong khung cửa sổ của ApplicationFrameHost.exe: xét đúng tiến trình
+	// app bên trong, nếu không mọi app Store (WhatsApp, Messenger...) đều lọt vì khung là của Windows.
+	if strings.EqualFold(procName, applicationFrameHost) {
+		if hosted := hostedAppPID(hwnd, pid); hosted != 0 {
+			if name := enumProcessMap[hosted]; name != "" {
+				pid, procName = hosted, name
+			}
+		}
+	}
 	if procName == "" {
 		procName = "Unknown"
 	}
@@ -181,6 +192,83 @@ func EnumerateGUIWindows() ([]WindowInfo, map[uint32]uint32, error) {
 	return res, parentMap, nil
 }
 
+const applicationFrameHost = "ApplicationFrameHost.exe"
+
+var (
+	childScanOwnerPID  uint32
+	childScanHostedPID uint32
+)
+
+// Chạy trong EnumWindows (đã giữ enumWindowsMutex) nên dùng biến chung an toàn.
+var enumChildCallback = syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
+	var pid uint32
+	procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if pid != 0 && pid != childScanOwnerPID {
+		childScanHostedPID = pid
+		return 0 // dừng
+	}
+	return 1
+})
+
+// hostedAppPID: PID của app Store nằm trong khung ApplicationFrameHost; 0 nếu không tìm thấy
+// (app đang thu nhỏ / tạm dừng — khi đó giữ nguyên khung, coi như của Windows).
+func hostedAppPID(frameHwnd uintptr, framePID uint32) uint32 {
+	childScanOwnerPID, childScanHostedPID = framePID, 0
+	procEnumChildWindows.Call(frameHwnd, enumChildCallback, 0)
+	return childScanHostedPID
+}
+
+// ── Đường dẫn file của tiến trình (để nhận diện thành phần của Windows theo thư mục) ──
+
+const processQueryLimitedInformation = 0x1000
+
+var systemRoots = windowsRootsFromEnv()
+
+type exePathEntry struct {
+	name string
+	path string
+}
+
+var (
+	exePathMu    sync.Mutex
+	exePathCache = map[uint32]exePathEntry{}
+)
+
+// processExePath: đường dẫn đầy đủ của file chạy; "" nếu không đọc được (tiến trình được bảo vệ).
+// Nhớ theo PID + tên (PID có thể bị dùng lại cho tiến trình khác).
+func processExePath(pid uint32, name string) string {
+	exePathMu.Lock()
+	if e, ok := exePathCache[pid]; ok && e.name == name {
+		exePathMu.Unlock()
+		return e.path
+	}
+	exePathMu.Unlock()
+
+	path := ""
+	if h, err := syscall.OpenProcess(processQueryLimitedInformation, false, pid); err == nil {
+		buf := make([]uint16, syscall.MAX_LONG_PATH)
+		size := uint32(len(buf))
+		r, _, _ := procQueryFullProcessImageNameW.Call(uintptr(h), 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+		if r != 0 {
+			path = syscall.UTF16ToString(buf[:size])
+		}
+		syscall.CloseHandle(h)
+	}
+
+	exePathMu.Lock()
+	if len(exePathCache) > 512 {
+		exePathCache = map[uint32]exePathEntry{}
+	}
+	exePathCache[pid] = exePathEntry{name: name, path: path}
+	exePathMu.Unlock()
+	return path
+}
+
+// isSystemWindow: cửa sổ thuộc ứng dụng / thành phần của Windows (luôn cho phép, xem sysapps_win.go).
+func isSystemWindow(w WindowInfo) bool {
+	return isWindowsSystemApp(w.ProcessName, processExePath(w.PID, w.ProcessName), systemRoots)
+}
+
 const enumCacheTTL = 2 * time.Second
 
 var (
@@ -205,174 +293,6 @@ func cachedEnumerateGUIWindows() ([]WindowInfo, map[uint32]uint32, error) {
 	return windows, parents, err
 }
 
-var systemAllowed = map[string]bool{
-	// ── Windows Shell & Explorer ───────────────────────────────────────────────
-	"explorer.exe":                    true, // Windows Explorer / desktop shell
-	"shellexperiencehost.exe":         true, // Start menu, Action Center shell
-	"startmenuexperiencehost.exe":     true, // Start menu host
-	"searchhost.exe":                  true, // Windows Search UI
-	"searchapp.exe":                   true, // Windows Search (older)
-	"searchindexer.exe":               true,
-	"sihost.exe":                      true, // Shell Infrastructure Host (taskbar, notification icons)
-	"taskhostw.exe":                   true, // Task Host Window
-	"taskbar.exe":                     true,
-	"lockapp.exe":                     true, // Lock screen
-	"logonui.exe":                     true, // Login/Logon UI
-	"winlogon.exe":                    true, // Windows Logon Process
-	"userinit.exe":                    true,
-	"dwm.exe":                         true, // Desktop Window Manager — kill = black screen
-	"csrss.exe":                       true, // Client Server Runtime — kill = BSOD
-
-	// ── UWP / Modern App Infrastructure ───────────────────────────────────────
-	"applicationframehost.exe":        true, // Host for ALL UWP apps (Camera, Calculator, Photos...)
-	"runtimebroker.exe":               true, // UWP permission broker
-	"backgroundtaskhost.exe":          true, // UWP background tasks
-	"wwahost.exe":                     true, // Web app host
-	"microsoftedgecp.exe":             true, // Edge content process (older)
-	"textinputhost.exe":               true, // Touch keyboard / handwriting panel
-
-	// ── Input Methods & Language ───────────────────────────────────────────────
-	"ctfmon.exe":                      true, // Collaborative Translation Framework — input method manager
-	"chsime.exe":                      true, // Chinese IME
-	"imetip.exe":                      true, // IME tip
-	"imecmnt.exe":                     true,
-	"googlepinyin.exe":                true,
-	"baidu.exe":                       true, // Baidu IME
-	"openkey.exe":                     true, // OpenKey Vietnamese IME
-	"openkey64.exe":                   true,
-	"gotiengviet.exe":                 true, // GoTiengViet
-	"unikeyvnt.exe":                   true, // Unikey
-	"unikey.exe":                      true,
-
-	// ── Security / Credential / UAC ───────────────────────────────────────────
-	"consent.exe":                     true, // UAC consent dialog — kill breaks all elevation
-	"credentialuibroker.exe":          true, // Credential UI
-	"smartscreen.exe":                 true, // Windows SmartScreen
-	"securityhealthsystray.exe":       true, // Windows Security tray icon
-	"securityhealthservice.exe":       true,
-	"wscsvc.exe":                      true,
-	"msseces.exe":                     true, // Microsoft Security Essentials tray
-	"msmpeng.exe":                     true, // Windows Defender engine (has no GUI but safety)
-	"nisSrv.exe":                      true,
-	"antimalware service executable":  true, // Window title of Defender
-
-	// ── Notifications & Action Center ─────────────────────────────────────────
-	"notificationplatformcontroller": true,
-
-	// ── System Tray / Taskbar helpers ─────────────────────────────────────────
-	"systemsettings.exe":              true, // Windows Settings
-	"settingssynchostservice.exe":     true,
-	"settingssynchost.exe":            true,
-	"regsvc.exe":                      true,
-	"spoolsv.exe":                     true,
-	"tabtip.exe":                      true, // Touch keyboard
-	"tabtip32.exe":                    true,
-	"onedrive.exe":                    true, // OneDrive tray (common, safe to keep)
-	"onedriveupdater.exe":             true,
-
-	// ── Accessibility ─────────────────────────────────────────────────────────
-	"narrator.exe":                    true,
-	"magnify.exe":                     true,
-	"osk.exe":                         true, // On-Screen Keyboard
-
-	// ── Audio ─────────────────────────────────────────────────────────────────
-	"audiodg.exe":                     true, // Windows Audio Device Graph — kill = no sound
-	"sndvol.exe":                      true, // Volume mixer
-	"cmediaaudiocontrolpanel.exe":     true, // C-Media audio panel
-
-	// ── Windows Update / Store ─────────────────────────────────────────────────
-	"wuauclt.exe":                     true, // Windows Update
-	"musnotifyicon.exe":               true, // Update tray notification
-	"windowsstore.exe":                true,
-	"winstore.app.exe":                true,
-
-	// ── Drivers / Hardware UI ──────────────────────────────────────────────────
-	"nvdisplay.container.exe":         true, // NVIDIA display container
-	"nvcontainer.exe":                 true,
-	"nvinject.exe":                    true,
-	"nvtelemetrycontainer.exe":        true,
-	"nvvsvc.exe":                      true,
-	"nvspcaps64.exe":                  true,
-	"geforce experience.exe":          true,
-	"radeonsoftware.exe":              true, // AMD Radeon Software
-	"amddvr.exe":                      true,
-	"igfxtray.exe":                    true, // Intel graphics tray
-	"igfxem.exe":                      true,
-	"igfxhk.exe":                      true,
-	"hkcmd.exe":                       true,
-	"atk hub.exe":                     true, // ASUS ATK
-	"atkex.exe":                       true,
-	"asusoptimization.exe":            true,
-
-	// ── Antivirus / endpoint security (from app_pool + common) ────────────────
-	"avastui.exe":                     true,
-	"avgui.exe":                       true,
-	"mbam.exe":                        true, // Malwarebytes
-	"mbamtray.exe":                    true,
-	"bdagent.exe":                     true, // Bitdefender
-	"bdwtxag.exe":                     true, // Bitdefender widget agent
-	"uiseagnt.exe":                    true, // Trend Micro
-	"eguiproxy.exe":                   true, // ESET proxy
-	"egui.exe":                        true, // ESET NOD32 GUI (app_pool)
-	"microsoftsecurityapp.exe":        true, // Microsoft Defender app (app_pool)
-	"msascuil.exe":                    true, // Defender notification icon
-	"pickerhost.exe":                  true, // Windows Security picker (app_pool)
-	"seccenter.exe":                   true, // Security center dialogs (app_pool)
-	"mc-web-view.exe":                 true, // McAfee web view (app_pool)
-	"rsappui.exe":                     true, // RAV Endpoint Protection (app_pool)
-	"avpui.exe":                       true, // Kaspersky UI
-	"ksdeui.exe":                      true, // Kaspersky Secure Connection
-	"n360.exe":                        true, // Norton 360
-	"nortonsecurity.exe":              true,
-	"sophos ui.exe":                   true, // Sophos UI
-
-	// ── Task Manager & System tools ────────────────────────────────────────────
-	"taskmgr.exe":                     true,
-	"resmon.exe":                      true, // Resource Monitor
-	"perfmon.exe":                     true,
-	"mmc.exe":                         true, // Management Console
-
-	// ── Terminal / Shell ───────────────────────────────────────────────────────
-	"cmd.exe":                         true,
-	"powershell.exe":                  true,
-	"pwsh.exe":                        true, // PowerShell Core
-	"conhost.exe":                     true, // Console Host
-	"windowsterminal.exe":             true, // Windows Terminal
-	"wt.exe":                          true,
-	"bash.exe":                        true,
-	"git-bash.exe":                    true,
-	"mintty.exe":                      true, // Git Bash window
-	"wsl.exe":                         true,
-	"wslhost.exe":                     true,
-
-	// ── Our app + IDE/dev tools ────────────────────────────────────────────────
-	"client.exe":                      true,
-	"simple_care_v1.0.exe":            true,
-	"simple_care_v1.1.exe":            true,
-	"simple_care_v1.2.exe":            true,
-	"simple_care_v1.3.exe":            true,
-	"simple_care.exe":                 true,
-	"wails.exe":                       true,
-	"msedgewebview2.exe":              true, // WebView2 runtime (Wails renderer)
-	"code.exe":                        true,
-	"cursor.exe":                      true,
-	"windsurf.exe":                    true,
-	"goland.exe":                      true,
-	"goland64.exe":                    true,
-	"idea64.exe":                      true,
-	"clion64.exe":                     true,
-	"webstorm64.exe":                  true,
-	"pycharm64.exe":                   true,
-	"rider64.exe":                     true,
-	"studio64.exe":                    true,
-	"eclipse.exe":                     true,
-	"sublime_text.exe":                true,
-	"notepad++.exe":                   true,
-	"devenv.exe":                      true,
-	"rescide.exe":                     true, // RE SC IDE — Theia-based IDE đi kèm (Python/Java/C++)
-}
-
-
 // SnapshotOpenApps trả về danh sách ứng dụng đang mở có giao diện (loại trừ chính app này và các app/tiến trình hệ thống).
 func (b *Blocker) SnapshotOpenApps() []WindowInfo {
 	windows, parentMap, err := cachedEnumerateGUIWindows()
@@ -391,7 +311,7 @@ func (b *Blocker) SnapshotOpenApps() []WindowInfo {
 	for _, w := range windows {
 		pNameLower := strings.ToLower(w.ProcessName)
 		isOurApp := w.PID == myPid || isDescendant(w.PID, myPid, parentMap)
-		if isOurApp || (currentExec != "" && pNameLower == currentExec) || systemAllowed[pNameLower] {
+		if isOurApp || (currentExec != "" && pNameLower == currentExec) || isSystemWindow(w) {
 			continue
 		}
 		out = append(out, w)
@@ -440,9 +360,9 @@ func (b *Blocker) checkAndReport() {
 		pNameLower := strings.ToLower(w.ProcessName)
 		wTitleLower := strings.ToLower(w.Title)
 
-		// 1. Luôn cho phép hệ thống/app cốt lõi hoặc chính tiến trình này (bao gồm tiến trình con/cháu, và đổi tên)
+		// 1. Luôn cho phép chính tiến trình này (kể cả tiến trình con/cháu, đổi tên) và ứng dụng của Windows (sysapps_win.go)
 		isOurApp := w.PID == myPid || isDescendant(w.PID, myPid, parentMap)
-		if isOurApp || (currentExec != "" && pNameLower == currentExec) || systemAllowed[pNameLower] {
+		if isOurApp || (currentExec != "" && pNameLower == currentExec) || isSystemWindow(w) {
 			continue
 		}
 

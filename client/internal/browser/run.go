@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 //go:embed toolbar.html
@@ -25,6 +26,38 @@ func dataDir() string {
 	d := filepath.Join(base, "SimpleCare", "Browser")
 	_ = os.MkdirAll(d, 0o755)
 	return d
+}
+
+// resetProfile xoá hồ sơ trình duyệt (giữ browser.log). WebView2 có thể còn giữ file vài trăm
+// ms sau khi thoát -> thử lại vài lần.
+func resetProfile() {
+	d := dataDir()
+	var err error
+	for i := 0; i < 5; i++ {
+		if err = clearDirExcept(d, "browser.log"); err == nil {
+			log.Printf("[BROWSER] đã xoá hồ sơ trình duyệt")
+			return
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	log.Printf("[BROWSER] xoá hồ sơ trình duyệt chưa hết: %v", err)
+}
+
+func clearDirExcept(dir, keep string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var last error
+	for _, e := range entries {
+		if e.Name() == keep {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			last = err
+		}
+	}
+	return last
 }
 
 // Run chạy trình duyệt (trong tiến trình con) tới khi cửa sổ đóng. stdout dành cho

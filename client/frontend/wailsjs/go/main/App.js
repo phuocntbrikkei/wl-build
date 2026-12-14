@@ -50,6 +50,10 @@ export function GetExamQuizViewURL() {
   return window['go']['main']['App']['GetExamQuizViewURL']();
 }
 
+export function GetLoginError() {
+  return window['go']['main']['App']['GetLoginError']();
+}
+
 export function GetStats() {
   return window['go']['main']['App']['GetStats']();
 }
@@ -72,6 +76,10 @@ export function LoadExamViewFile(arg1) {
 
 export function Logout() {
   return window['go']['main']['App']['Logout']();
+}
+
+export function NavigateToKhaothiLogin() {
+  return window['go']['main']['App']['NavigateToKhaothiLogin']();
 }
 
 export function NavigateToLogin() {

@@ -176,6 +176,7 @@ void rk_forward(void) { [rkContent goForward]; }
 void rk_reload(void) { [rkContent reload]; }
 void rk_stop(void) { [rkContent stopLoading]; }
 void rk_toolbar_eval(const char *js) { [rkToolbar evaluateJavaScript:[NSString stringWithUTF8String:js] completionHandler:nil]; }
+void rk_content_eval(const char *js) { [rkContent evaluateJavaScript:[NSString stringWithUTF8String:js] completionHandler:nil]; }
 void rk_set_title(const char *t) { rkWin.title = [NSString stringWithUTF8String:t]; }
 void rk_focus(void) {
     if (rkWin.miniaturized) [rkWin deminiaturize:nil];

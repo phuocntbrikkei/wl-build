@@ -131,57 +131,66 @@ type StudentData struct {
 	// Token phiên client do SC cấp lúc đăng nhập (xem client_auth.go).
 	ClientToken    string `json:"clientToken,omitempty"`
 	ClientTokenExp string `json:"clientTokenExp,omitempty"`
+	// IdentitySource: LMS (SV Rikkei) hoặc KHAOTHI (thí sinh ngoài, đăng nhập bằng tài khoản khảo thí).
+	// Rỗng = phiên cũ đăng nhập LMS.
+	IdentitySource string `json:"identitySource,omitempty"`
+	// ChatEnabled: SC tắt chat cho thí sinh ngoài; nil = bật (phiên cũ).
+	ChatEnabled *bool `json:"chatEnabled,omitempty"`
 }
 
 type App struct {
-	ctx                     context.Context
-	student                 *StudentData
-	mu                      sync.Mutex
-	sessionPath             string
-	statsPath               string
-	webviewDataPath         string
-	pendingViolPath         string
-	runLockPath             string
-	wsConn                  *websocket.Conn
-	wsConnected             bool
-	wsConnecting            bool
-	wsBackoff               time.Duration
-	wsWriteMu               sync.Mutex
-	wifiSSID                string
-	wifiBSSID               string
-	allowedApps             string
-	blockedSites            []string // website cấm (keyword theo host) — bắt vi phạm khi proxy thấy host khớp
-	allowedWifi             []string // SSID WiFi được phép (rỗng = không giới hạn); sai -> ghi vi phạm
-	wifiViolatedSSID        string   // SSID đã ghi vi phạm gần nhất (tránh spam mỗi vòng lặp)
-	onlineSecs              int
-	offlineSecs             int
-	unsyncedOn              int
-	unsyncedOff             int
-	lastSyncTime            time.Time
-	isStreamingSc           bool
-	streamScStop            chan struct{}
-	scIntervalMs            atomic.Int64 // nhịp chụp màn hình hiện tại (ms) — đổi live theo FPS giám sát viên chọn
-	scQuality               atomic.Int64 // chất lượng JPEG luồng xem (20..95) — đổi live theo giám sát viên chọn
-	isStreamingCam          bool
-	streamCamStop           chan struct{}
-	statusMsg               string
-	expectingLogin          bool
-	needsClearPortalStorage bool
-	backendOnline           bool
-	dashboard               StudentDashboardSnapshot
-	wifiEnforce             bool
-	acceptedWifi            map[string]bool
-	wifiRejected            bool
-	quitDialogShown         bool
-	monitoringTornDown      bool
-	localBrowserActive      bool // trình duyệt local — chỉ cho phép localhost
-	chatUnread              int
-	replyStaffID            uint
-	fetchAppsMu             sync.Mutex
-	browser                 *browser.Launcher // trình duyệt tích hợp (tiến trình con)
-	browserPolicySet        bool              // đã có chính sách trình duyệt từ cấu hình lớp
-	browserMode             string            // chế độ hiện hành: free | learning | exam (theo cấu hình lớp)
-	version                 versionStatus     // kết quả kiểm tra phiên bản gần nhất (app_version.go)
+	ctx                context.Context
+	student            *StudentData
+	mu                 sync.Mutex
+	sessionPath        string
+	statsPath          string
+	webviewDataPath    string
+	pendingViolPath    string
+	runLockPath        string
+	wsConn             *websocket.Conn
+	wsConnected        bool
+	wsConnecting       bool
+	wsBackoff          time.Duration
+	wsWriteMu          sync.Mutex
+	wifiSSID           string
+	wifiBSSID          string
+	allowedApps        string
+	blockedSites       []string // website cấm (keyword theo host) — bắt vi phạm khi proxy thấy host khớp
+	allowedWifi        []string // SSID WiFi được phép (rỗng = không giới hạn); sai -> ghi vi phạm
+	wifiViolatedSSID   string   // SSID đã ghi vi phạm gần nhất (tránh spam mỗi vòng lặp)
+	onlineSecs         int
+	offlineSecs        int
+	unsyncedOn         int
+	unsyncedOff        int
+	lastSyncTime       time.Time
+	isStreamingSc      bool
+	streamScStop       chan struct{}
+	scIntervalMs       atomic.Int64 // nhịp chụp màn hình hiện tại (ms) — đổi live theo FPS giám sát viên chọn
+	scQuality          atomic.Int64 // chất lượng JPEG luồng xem (20..95) — đổi live theo giám sát viên chọn
+	isStreamingCam     bool
+	streamCamStop      chan struct{}
+	statusMsg          string
+	expectingLogin     bool
+	lmsNonce           string    // nonce lượt đăng nhập bằng phiên LMS hiện tại (app_lms_login.go)
+	lmsClearSession    bool      // xoá phiên lms-student trong WebView trước (đăng xuất chủ động)
+	lmsProbeUntil      time.Time // quá mốc này chưa có phiên LMS -> sang trang đăng nhập SC
+	lmsHandoffBusy     bool      // /login-lms đang đổi token qua SC — chưa được chuyển trang
+	lmsSeedGen         uint64    // tiến trình trình duyệt đã xin phiên LMS (app_browser_lms.go)
+	backendOnline      bool
+	dashboard          StudentDashboardSnapshot
+	wifiEnforce        bool
+	acceptedWifi       map[string]bool
+	wifiRejected       bool
+	quitDialogShown    bool
+	monitoringTornDown bool
+	localBrowserActive bool // trình duyệt local — chỉ cho phép localhost
+	chatUnread         int
+	replyStaffID       uint
+	fetchAppsMu        sync.Mutex
+	browser            *browser.Launcher // trình duyệt tích hợp (tiến trình con)
+	browserPolicySet   bool              // đã có chính sách trình duyệt từ cấu hình lớp
+	browserMode        string            // chế độ hiện hành: free | learning | exam (theo cấu hình lớp)
+	version            versionStatus     // kết quả kiểm tra phiên bản gần nhất (app_version.go)
 }
 
 type LocalStats struct {
@@ -267,7 +276,7 @@ func (a *App) startup(ctx context.Context) {
 	// Mọi request tới SC kèm token phiên client; SC báo token hỏng -> đăng xuất để đăng nhập lại.
 	installSCAuthTransport()
 	authInvalidMu.Lock()
-	authInvalidHook = a.Logout
+	authInvalidHook = func() { a.logout(false) }
 	authInvalidMu.Unlock()
 
 	a.loadSession()
@@ -313,7 +322,7 @@ func (a *App) startup(ctx context.Context) {
 	// Khởi chạy vòng lặp gửi lô URL bắt được qua local proxy lên server (mỗi 15 giây)
 	go a.capturedURLReporterLoop()
 
-	// Khởi chạy vòng lặp đọc local storage của trang Rikkei Portal khi chưa đăng nhập
+	// Khởi chạy bộ quét đăng nhập: phiên lms-student trong WebView / trang đăng nhập SC (app_lms_login.go)
 	go a.authStorageScanner()
 
 	// Kiểm tra phiên bản tối thiểu (lúc mở + mỗi 30 phút)
@@ -719,44 +728,8 @@ func (a *App) startLocalServer() {
 		}
 	})
 
-	// /login-lms — portal LMS mới (lms-student) chỉ có access token + hồ sơ
-	// ObjectId, KHÔNG có studentId int64. Đổi token qua SC /api/student/resolve
-	// để lấy studentRkId (int64) rồi mới lưu phiên — giữ nguyên giao thức cũ.
-	mux.HandleFunc("/login-lms", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		if r.Method == "OPTIONS" {
-			w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-			return
-		}
-		token := strings.TrimSpace(r.URL.Query().Get("token"))
-		if token == "" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		a.mu.Lock()
-		expecting := a.expectingLogin
-		a.mu.Unlock()
-		if !expecting {
-			w.Write([]byte("ignored"))
-			return
-		}
-
-		st, err := a.resolveStudentViaSC(token)
-		if err != nil || st == nil || st.StudentID <= 0 {
-			log.Printf("[LOGIN-LMS] resolve thất bại: %v", err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		a.saveSession(st)
-		log.Printf("[LOGIN-LMS] %s (%s / rk=%d) đăng nhập", st.FullName, st.StudentCode, st.StudentID)
-		a.mu.Lock()
-		a.expectingLogin = false
-		a.mu.Unlock()
-		go a.refreshStudentData()
-		guard.SuppressFor(5 * time.Second)
-		runtime.WindowReloadApp(a.ctx)
-		w.Write([]byte("ok"))
-	})
+	// /login-lms — bộ quét thấy phiên lms-student trong WebView (app_lms_login.go).
+	mux.HandleFunc(lmsCallbackPath, a.handleLoginLMS)
 
 	// /login-done — trang login CỦA SC ({sc}/login) sau khi đăng nhập chuyển tới
 	// {sc}/login/done?studentRkId=...; scanner đẩy query về đây. SC đã resolve sẵn
@@ -813,6 +786,8 @@ func (a *App) startLocalServer() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = fmt.Fprintf(w, examViewHTML, html.EscapeString(title), html.EscapeString(title), html.EscapeString(target))
 	})
+	// Đăng nhập bằng tài khoản khảo thí: khảo thí chuyển về đây kèm code + state (app_khaothi_login.go).
+	mux.HandleFunc("/auth/khaothi/callback", a.handleKhaothiCallback)
 	mux.HandleFunc("/exam-close", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		if r.Method == "OPTIONS" {
@@ -1055,25 +1030,17 @@ func (a *App) GetStudentInfo() map[string]any {
 		return nil
 	}
 	return map[string]any{
-		"studentId":   a.student.StudentID,
-		"fullName":    a.student.FullName,
-		"email":       a.student.Email,
-		"avatar":      a.student.Avatar,
-		"dob":         a.student.Dob,
-		"studentCode": a.student.StudentCode,
-		"phone":       a.student.Phone,
-		"systemId":    a.student.SystemID,
+		"studentId":      a.student.StudentID,
+		"fullName":       a.student.FullName,
+		"email":          a.student.Email,
+		"avatar":         a.student.Avatar,
+		"dob":            a.student.Dob,
+		"studentCode":    a.student.StudentCode,
+		"phone":          a.student.Phone,
+		"systemId":       a.student.SystemID,
+		"identitySource": a.student.IdentitySource,
+		"chatEnabled":    a.student.ChatEnabled == nil || *a.student.ChatEnabled,
 	}
-}
-
-// NavigateToLogin chuyển WebView đến trang đăng nhập Rikkei Portal
-func (a *App) NavigateToLogin() {
-	a.setLocalBrowserActive(false)
-	a.mu.Lock()
-	a.expectingLogin = true
-	a.mu.Unlock()
-	guard.SuppressFor(5 * time.Second)
-	runtime.WindowExecJS(a.ctx, "window.location.href = '"+STUDENT_PORTAL_URL+"'")
 }
 
 // CheckPermissions trả trạng thái các quyền BẮT BUỘC để chạy giám sát:
@@ -1093,13 +1060,20 @@ func (a *App) OpenLocationSettings() {
 	winapi.OpenLocationSettings()
 }
 
-// Logout đăng xuất sinh viên
+// Logout: sinh viên bấm đăng xuất — xoá luôn phiên lms-student trong WebView, nếu không lượt
+// đăng nhập sau sẽ tự vào lại đúng tài khoản cũ (không đổi được tài khoản).
 func (a *App) Logout() {
+	a.logout(true)
+}
+
+// logout dừng giám sát, xoá phiên app rồi mở lại luồng đăng nhập. clearWebSession=false khi
+// SC báo token phiên client hỏng: phiên LMS trong WebView còn dùng được thì vào lại ngay.
+func (a *App) logout(clearWebSession bool) {
+	oldClientToken := currentClientToken()
 	setClientToken("", "")
+	khaothiFlow.Cancel()
 	a.mu.Lock()
 	a.student = nil
-	a.expectingLogin = true
-	a.needsClearPortalStorage = true
 	a.mu.Unlock()
 
 	_ = os.Remove(a.sessionPath)
@@ -1120,8 +1094,16 @@ func (a *App) Logout() {
 	a.stopScreenshotStream()
 	a.stopWebcamStream()
 
-	guard.SuppressFor(5 * time.Second)
-	runtime.WindowExecJS(a.ctx, "window.location.href = '"+STUDENT_PORTAL_URL+"'")
+	// Trình duyệt tích hợp đang mang phiên web của SV vừa đăng xuất: đóng lại. Đăng xuất chủ
+	// động thì xoá luôn hồ sơ trình duyệt và phiên LMS SC giữ cho trình duyệt (máy dùng chung).
+	if clearWebSession {
+		go dropLmsBrowserSession(oldClientToken)
+		go a.browserLauncher().CloseAndResetProfile(5 * time.Second)
+	} else {
+		a.browserLauncher().Close()
+	}
+
+	a.beginLmsLogin(clearWebSession)
 }
 
 // GetStats trả về Wifi, thời gian online/offline và trạng thái giám sát
@@ -1295,66 +1277,6 @@ func (a *App) SendWebcamFrame(frameBase64 string) {
 			"imageBuffer": frameBase64,
 		},
 	})
-}
-
-// authStorageScanner chỉ quét localStorage khi người dùng chủ động mở trang đăng nhập
-// authStorageScanner — quét nhanh (1s) chỉ khi đang chờ đăng nhập; ngoài ra ngủ dài (8s) để
-// không thức dậy vô ích suốt vòng đời app.
-func (a *App) authStorageScanner() {
-	for {
-		a.mu.Lock()
-		expecting := a.expectingLogin
-		needsClear := a.needsClearPortalStorage
-		loggedIn := a.student != nil
-		a.mu.Unlock()
-
-		if needsClear && expecting {
-			runtime.WindowExecJS(a.ctx, `
-				try {
-					localStorage.removeItem("student");
-					localStorage.removeItem("token");
-					localStorage.removeItem("lms_auth_session");
-					document.cookie = "lms_access_token=; Max-Age=0; path=/";
-				} catch(e) {}
-			`)
-			a.mu.Lock()
-			a.needsClearPortalStorage = false
-			a.mu.Unlock()
-			time.Sleep(1 * time.Second)
-			continue
-		}
-
-		if loggedIn || !expecting {
-			time.Sleep(8 * time.Second)
-			continue
-		}
-
-		runtime.WindowExecJS(a.ctx, `
-			try {
-				if (!window.__redirecting) {
-					// Trang login của SC ({sc}/login): sau khi đăng nhập chuyển tới
-					// {sc}/login/done?studentRkId=... -> đẩy query về local /login-done.
-					if (location.pathname.indexOf("/login/done") !== -1) {
-						window.__redirecting = true;
-						window.location.href = "http://127.0.0.1:34115/login-done" + location.search;
-					} else {
-						// Fallback: portal LMS cũ (lms-student) — token trong cookie.
-						const sess = localStorage.getItem("lms_auth_session");
-						const m = document.cookie.match(/(?:^|;\s*)lms_access_token=([^;]+)/);
-						const token = m ? decodeURIComponent(m[1]) : "";
-						if (sess && token) {
-							const u = (JSON.parse(sess) || {}).user || {};
-							if (!u.userProfile || u.userProfile === "STUDENT") {
-								window.__redirecting = true;
-								window.location.href = "http://127.0.0.1:34115/login-lms?token=" + encodeURIComponent(token);
-							}
-						}
-					}
-				}
-			} catch(e) {}
-		`)
-		time.Sleep(1 * time.Second)
-	}
 }
 
 // monitorLoop định kỳ 10s: check wifi, ping backend, cập nhật online/offline seconds và đồng bộ lên server

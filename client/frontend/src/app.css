@@ -165,6 +165,82 @@ body {
   margin-bottom: 1.75rem;
 }
 
+/* ── Chọn loại tài khoản đăng nhập (LMS / khảo thí) ── */
+.login-choice-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.login-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  padding: 0.9rem 1rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+
+.login-choice:hover,
+.login-choice:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+  outline: none;
+}
+
+.login-choice-icon {
+  font-size: 1.4rem;
+}
+
+.login-choice-title {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.login-choice-sub {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.login-last {
+  display: block;
+  width: 100%;
+  margin-top: 0.75rem;
+  padding: 0.55rem 0.75rem;
+  background: var(--bg-subtle);
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.login-last:hover {
+  color: var(--accent);
+}
+
+.login-error {
+  margin-bottom: 1rem;
+  padding: 0.6rem 0.75rem;
+  background: var(--offline-light);
+  border-radius: var(--radius-sm);
+  color: var(--offline-color);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  .login-choice-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ── Dashboard Layout ── */
 .dashboard-wrapper {
   display: flex;

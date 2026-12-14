@@ -116,6 +116,9 @@ func (a *App) handleBrowserVisit(v browser.Visit) {
 	if v.Blocked && (v.Mode == browser.ModeLearning || v.Mode == browser.ModeExam) {
 		a.reportBrowserBlocked(host, v.URL)
 	}
+	if !v.Blocked {
+		a.maybeSeedBrowserLms(v.URL)
+	}
 }
 
 // reportBrowserBlocked ghi vi phạm khi sinh viên cố mở trang không được phép

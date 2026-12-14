@@ -160,6 +160,13 @@ void rk_toolbar_eval(const char *js) {
 	webkit_web_view_run_javascript(WEBKIT_WEB_VIEW(rkToolbar), js, NULL, NULL, NULL);
 #endif
 }
+void rk_content_eval(const char *js) {
+#if WEBKIT_CHECK_VERSION(2, 40, 0)
+	webkit_web_view_evaluate_javascript(WEBKIT_WEB_VIEW(rkContent), js, -1, NULL, NULL, NULL, NULL, NULL);
+#else
+	webkit_web_view_run_javascript(WEBKIT_WEB_VIEW(rkContent), js, NULL, NULL, NULL);
+#endif
+}
 void rk_set_title(const char *t) { gtk_window_set_title(GTK_WINDOW(rkWin), t); }
 void rk_focus(void) { gtk_window_present(GTK_WINDOW(rkWin)); }
 void rk_focus_toolbar(void) { gtk_widget_grab_focus(rkToolbar); }

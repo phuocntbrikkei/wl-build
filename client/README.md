@@ -1,4 +1,19 @@
-# README
+# Rikkei LMS Connect (Client)
+
+Ứng dụng giám sát cho sinh viên (Wails/Go + frontend web). Tách từ thư mục `client/`
+của repo Simple Care cũ.
+
+## Build nhanh
+
+- **Windows:** `.\build.ps1` → `build\bin\RikkeiLmsConnect_v<phiên bản>.exe`
+- **macOS / Linux:** `./build.sh` (macOS ra bản universal; Linux dùng tag `webkit2_41`)
+- **Build cả 3 HĐH trên GitHub Actions:** `.\make-wl-build.ps1 -Version X.Y.Z [-Push]`
+  — sinh repo `wl-build` (mặc định `simple_care_project\wl-build`, đổi bằng `-OutDir`
+  hoặc biến môi trường `WL_BUILD_DIR`).
+
+Yêu cầu cài đặt, khác biệt macOS và đầu ra chi tiết: xem [BUILD.md](BUILD.md).
+
+---
 
 ## About
 

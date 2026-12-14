@@ -26,6 +26,8 @@ export function GetExamPaperViewURL():Promise<string>;
 
 export function GetExamQuizViewURL():Promise<string>;
 
+export function GetLoginError():Promise<string>;
+
 export function GetStats():Promise<Record<string, any>>;
 
 export function GetStudentInfo():Promise<Record<string, any>>;
@@ -37,6 +39,8 @@ export function HandleBeforeClose():Promise<boolean>;
 export function LoadExamViewFile(arg1:string):Promise<Record<string, any>>;
 
 export function Logout():Promise<void>;
+
+export function NavigateToKhaothiLogin():Promise<void>;
 
 export function NavigateToLogin():Promise<void>;
 

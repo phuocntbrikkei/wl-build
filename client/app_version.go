@@ -44,6 +44,13 @@ type versionStatus struct {
 	DownloadURL string `json:"downloadUrl"`
 	Message     string `json:"message"`
 	CheckedAt   string `json:"checkedAt"`
+	// Features: tính năng SC đã bật cho Client (vd đăng nhập bằng tài khoản khảo thí).
+	Features versionFeatures `json:"features"`
+}
+
+// versionFeatures: cờ tính năng SC trả trong /api/public/app-version (thiếu = tắt).
+type versionFeatures struct {
+	KhaothiLogin bool `json:"khaothiLogin"`
 }
 
 // GetAppVersion trả số phiên bản cho giao diện.

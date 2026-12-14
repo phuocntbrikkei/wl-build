@@ -387,6 +387,13 @@ func (h *winHost) ToolbarEval(js string) {
 	}
 }
 
+// ContentEval chạy script trong trang đang mở (khung nội dung).
+func (h *winHost) ContentEval(js string) {
+	if h.ct != nil {
+		h.ct.Eval(js)
+	}
+}
+
 func (h *winHost) SetWindowTitle(t string) {
 	p, _ := windows.UTF16PtrFromString(t)
 	pSetWindowTextW.Call(h.hwnd, uintptr(unsafe.Pointer(p)))

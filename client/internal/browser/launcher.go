@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"time"
 )
 
 // Launcher chạy ở Client: mở/giữ tiến trình trình duyệt, đẩy chính sách xuống và
@@ -20,6 +21,9 @@ type Launcher struct {
 	policy  Policy
 	hasPol  bool
 	onVisit func(Visit)
+	gen     uint64        // tăng mỗi lần khởi động tiến trình trình duyệt
+	exited  chan struct{} // đóng khi tiến trình hiện tại thoát
+	reset   chan struct{} // khác nil: đang xoá hồ sơ, đóng khi xong (Open phải chờ)
 }
 
 // NewLauncher: onVisit được gọi (ở goroutine riêng) cho mỗi lượt mở trang.
@@ -38,6 +42,11 @@ func (l *Launcher) Running() bool {
 // sổ lên trước và mở url.
 func (l *Launcher) Open(url string) error {
 	l.mu.Lock()
+	if r := l.reset; r != nil {
+		l.mu.Unlock()
+		<-r // không mở trình duyệt lên hồ sơ đang bị xoá
+		l.mu.Lock()
+	}
 	defer l.mu.Unlock()
 	if l.cmd != nil {
 		return l.writeLocked(parentMsg{Type: "open", URL: url})
@@ -61,6 +70,9 @@ func (l *Launcher) Open(url string) error {
 		return err
 	}
 	l.cmd, l.stdin = cmd, stdin
+	l.gen++
+	exited := make(chan struct{})
+	l.exited = exited
 	log.Printf("[BROWSER] started pid=%d", cmd.Process.Pid)
 	if l.hasPol {
 		_ = l.writeLocked(parentMsg{Type: "policy", Policy: &l.policy})
@@ -74,6 +86,7 @@ func (l *Launcher) Open(url string) error {
 			l.cmd, l.stdin = nil, nil
 		}
 		l.mu.Unlock()
+		close(exited)
 	}()
 	return nil
 }
@@ -100,6 +113,56 @@ func (l *Launcher) Close() {
 	}
 	_ = l.writeLocked(parentMsg{Type: "quit"})
 	_ = l.stdin.Close()
+}
+
+// Generation: số lần đã khởi động trình duyệt (0 = chưa mở lần nào). Dùng để biết một tiến
+// trình đã được nạp phiên LMS chưa.
+func (l *Launcher) Generation() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.gen
+}
+
+// SendLmsSession gửi phiên LMS xuống trình duyệt, chỉ khi vẫn là tiến trình gen (không gửi nhầm
+// sang tiến trình mở sau khi tiến trình cũ đã đóng).
+func (l *Launcher) SendLmsSession(gen uint64, s LmsSession) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cmd == nil || l.gen != gen {
+		return errors.New("browser not running")
+	}
+	return l.writeLocked(parentMsg{Type: "lms-session", Lms: &s})
+}
+
+// CloseAndResetProfile (sinh viên đăng xuất Client): đóng trình duyệt, chờ thoát rồi xoá hồ sơ
+// (cookie, phiên đăng nhập web) để người dùng sau trên cùng máy không dùng nhầm phiên.
+func (l *Launcher) CloseAndResetProfile(wait time.Duration) {
+	l.mu.Lock()
+	if l.reset != nil {
+		l.mu.Unlock()
+		return
+	}
+	done := make(chan struct{})
+	l.reset = done
+	exited := l.exited
+	running := l.cmd != nil
+	if running {
+		_ = l.writeLocked(parentMsg{Type: "quit"})
+		_ = l.stdin.Close()
+	}
+	l.mu.Unlock()
+	if running && exited != nil {
+		select {
+		case <-exited:
+		case <-time.After(wait):
+			log.Printf("[BROWSER] chưa thoát sau %s, vẫn xoá hồ sơ", wait)
+		}
+	}
+	resetProfile()
+	l.mu.Lock()
+	l.reset = nil
+	l.mu.Unlock()
+	close(done)
 }
 
 func (l *Launcher) writeLocked(m parentMsg) error {

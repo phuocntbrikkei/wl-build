@@ -17,6 +17,7 @@ void rk_forward(void);
 void rk_reload(void);
 void rk_stop(void);
 void rk_toolbar_eval(const char *js);
+void rk_content_eval(const char *js);
 void rk_set_title(const char *t);
 void rk_focus(void);
 void rk_focus_toolbar(void);
@@ -71,6 +72,7 @@ func (h *nativeHost) Forward()                { C.rk_forward() }
 func (h *nativeHost) Reload()                 { C.rk_reload() }
 func (h *nativeHost) Stop()                   { C.rk_stop() }
 func (h *nativeHost) ToolbarEval(js string)   { withC(js, func(s *C.char) { C.rk_toolbar_eval(s) }) }
+func (h *nativeHost) ContentEval(js string)   { withC(js, func(s *C.char) { C.rk_content_eval(s) }) }
 func (h *nativeHost) SetWindowTitle(t string) { withC(t, func(s *C.char) { C.rk_set_title(s) }) }
 func (h *nativeHost) Focus()                  { C.rk_focus() }
 func (h *nativeHost) Quit()                   { C.rk_quit() }

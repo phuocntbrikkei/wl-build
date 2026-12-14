@@ -231,10 +231,14 @@ async function checkLogin() {
     if (isLogged) {
       loggedIn = true;
       studentInfo = await window.go.main.App.GetStudentInfo();
+      rememberLastLogin(studentInfo);
       renderDashboard();
       startStatsTicker();
-      ensureChatWidget();
-      updateChatBadge();
+      // Thí sinh ngoài (tài khoản khảo thí): SC tắt chat.
+      if (studentInfo?.chatEnabled !== false) {
+        ensureChatWidget();
+        updateChatBadge();
+      }
       if (stats.monitorMode === 'exam') updateExamPanel();
     } else {
       loggedIn = false;
@@ -245,31 +249,110 @@ async function checkLogin() {
   }
 }
 
-function renderLoginPrompt() {
+// Đăng nhập bằng tài khoản khảo thí (thí sinh ngoài) - mã lỗi từ app_khaothi_login.go.
+const LOGIN_ERROR_TEXT = {
+  LOGIN_EXPIRED: 'Phiên đăng nhập đã hết hạn. Vui lòng thử lại.',
+  KHAOTHI_CODE_INVALID: 'Không hoàn tất được đăng nhập. Vui lòng thử lại.',
+  ACCOUNT_INACTIVE: 'Tài khoản khảo thí đã bị khoá hoặc ngừng hoạt động. Liên hệ cán bộ khảo thí.',
+  NO_EXAM_ACCESS: 'Bạn chưa được xếp vào ca thi nào sắp diễn ra.',
+  NETWORK: 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.',
+};
+const LAST_LOGIN_KEY = 'lmsc.lastLogin';
+
+function readLastLogin() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LAST_LOGIN_KEY) || 'null');
+    return v && (v.kind === 'lms' || v.kind === 'khaothi') ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberLastLogin(info) {
+  if (!info) return;
+  const kind = info.identitySource === 'KHAOTHI' ? 'khaothi' : 'lms';
+  const email = String(info.email || '');
+  const at = email.indexOf('@');
+  const masked = at > 1 ? `${email[0]}***${email.slice(at)}` : '';
+  try {
+    localStorage.setItem(LAST_LOGIN_KEY, JSON.stringify({ kind, email: masked }));
+  } catch { /* bộ nhớ trình duyệt bị chặn: chỉ mất tiện ích nhớ lựa chọn */ }
+}
+
+function startLogin(kind) {
+  if (kind === 'khaothi') {
+    window.go.main.App.NavigateToKhaothiLogin().catch((e) => alert(e?.message || e));
+  } else {
+    window.go.main.App.NavigateToLogin();
+  }
+}
+
+async function renderLoginPrompt() {
+  let khaothiEnabled = false;
+  let loginError = '';
+  try {
+    let vs = await window.go.main.App.GetVersionStatus();
+    // Lượt kiểm tra phiên bản lúc mở app chưa xong: hỏi luôn để biết tính năng nào đã bật.
+    if (!vs?.checkedAt) vs = await window.go.main.App.RecheckVersion();
+    khaothiEnabled = Boolean(vs?.features?.khaothiLogin);
+  } catch { /* giữ mặc định: chỉ đăng nhập LMS */ }
+  try {
+    loginError = (await window.go.main.App.GetLoginError()) || '';
+  } catch { /* ignore */ }
+
+  const last = khaothiEnabled ? readLastLogin() : null;
+  const errorHtml = loginError
+    ? `<div class="login-error" role="alert">${escapeHtml(LOGIN_ERROR_TEXT[loginError] || LOGIN_ERROR_TEXT.KHAOTHI_CODE_INVALID)}</div>`
+    : '';
+  const lastHtml = last
+    ? `<button type="button" class="login-last" id="btn-login-last">Lần trước: ${last.kind === 'khaothi' ? 'Thí sinh dự thi' : 'Sinh viên Rikkei'}${last.email ? ` · ${escapeHtml(last.email)}` : ''} ▸</button>`
+    : '';
+  const choicesHtml = khaothiEnabled
+    ? `
+        <div class="login-choice-grid">
+          <button type="button" class="login-choice" id="btn-login-lms">
+            <span class="login-choice-icon">🎓</span>
+            <span class="login-choice-title">Sinh viên Rikkei</span>
+            <span class="login-choice-sub">Tài khoản LMS</span>
+          </button>
+          <button type="button" class="login-choice" id="btn-login-khaothi">
+            <span class="login-choice-icon">📝</span>
+            <span class="login-choice-title">Thí sinh dự thi</span>
+            <span class="login-choice-sub">Tài khoản khảo thí</span>
+          </button>
+        </div>
+        ${lastHtml}`
+    : `
+        <button class="btn btn-primary" id="btn-goto-login" style="width: 100%; padding: 0.75rem;">
+          Đăng nhập bằng tài khoản LMS
+        </button>`;
+
   document.querySelector('#app').innerHTML = `
     <div class="login-prompt-container">
       <div class="card">
         <div class="login-brand-row">
           ${brandLogoHtml}
           <div class="login-brand-text">
-            <div class="login-brand-name">Rikkei Lms Connect <span class="app-version">v${APP_VERSION}</span></div>
+            <div class="login-brand-name">Rikkei Lms Connect <span class="app-version">v${escapeHtml(APP_VERSION)}</span></div>
             <div class="login-brand-sub">Rikkei Education</div>
           </div>
         </div>
-        <h2 class="login-title">Đăng nhập sinh viên</h2>
+        <h2 class="login-title">${khaothiEnabled ? 'Đăng nhập' : 'Đăng nhập sinh viên'}</h2>
         <p class="login-desc">
-          Ứng dụng sẽ chuyển hướng bạn đến trang Rikkei Portal. Sau khi đăng nhập thành công, hệ thống sẽ tự động đồng bộ tài khoản học tập của bạn.
+          ${khaothiEnabled
+            ? 'Chọn loại tài khoản của bạn. Sinh viên Rikkei đã đăng nhập LMS trong ứng dụng sẽ được vào thẳng; nếu chưa, trang đăng nhập mở ngay trong ứng dụng, đăng nhập xong sẽ tự quay lại.'
+            : 'Nếu bạn đã đăng nhập LMS trong ứng dụng, hệ thống sẽ vào thẳng. Nếu chưa, chỉ cần nhập email và mật khẩu LMS, không cần mã xác minh (captcha).'}
         </p>
-        <button class="btn btn-primary" id="btn-goto-login" style="width: 100%; padding: 0.75rem;">
-          Đi đến trang đăng nhập
-        </button>
+        ${errorHtml}
+        ${choicesHtml}
       </div>
     </div>
   `;
 
-  document.getElementById('btn-goto-login').addEventListener('click', () => {
-    window.go.main.App.NavigateToLogin();
-  });
+  document.getElementById('btn-goto-login')?.addEventListener('click', () => startLogin('lms'));
+  document.getElementById('btn-login-lms')?.addEventListener('click', () => startLogin('lms'));
+  document.getElementById('btn-login-khaothi')?.addEventListener('click', () => startLogin('khaothi'));
+  document.getElementById('btn-login-last')?.addEventListener('click', () => startLogin(last.kind));
 }
 
 function monitorModeMeta(mode) {
@@ -554,13 +637,18 @@ function examPanelKey() {
   return `${ex.examRoomId}:${ex.paperSent}:${resCount}:${examPaperFilesLoading}`;
 }
 
+// Dòng lớp: thí sinh ngoài (tài khoản khảo thí) không thuộc lớp nào.
+function computeClassLine() {
+  if (stats.className) return `${stats.className}${stats.classCode ? ` (${stats.classCode})` : ''}`;
+  if (studentInfo?.identitySource === 'KHAOTHI') return 'Thí sinh dự thi';
+  return 'Đang xác định lớp...';
+}
+
 function renderDashboard() {
   if (!studentInfo) return;
 
   const mode = monitorModeMeta(stats.monitorMode);
-  const classLine = stats.className
-    ? `${stats.className}${stats.classCode ? ` (${stats.classCode})` : ''}`
-    : 'Đang xác định lớp...';
+  const classLine = computeClassLine();
 
   document.querySelector('#app').innerHTML = `
     <div class="dashboard-wrapper">
@@ -582,20 +670,20 @@ function renderDashboard() {
       <div class="main-grid">
         <div class="card profile-card">
           <div class="avatar-container">
-            <img src="${studentInfo.avatar || DEFAULT_AVATAR}" alt="Avatar" class="avatar" onerror="this.onerror=null;this.src='${DEFAULT_AVATAR}';" />
+            <img src="${escapeHtml(studentInfo.avatar || DEFAULT_AVATAR)}" alt="Avatar" class="avatar" onerror="this.onerror=null;this.src='${DEFAULT_AVATAR}';" />
             <div class="status-indicator ${stats.serverReachable ? 'online' : 'offline'}"></div>
           </div>
-          <h2 class="student-name">${studentInfo.fullName}</h2>
-          <div class="student-code">${studentInfo.studentCode}</div>
-          <p class="student-email">${studentInfo.email}</p>
+          <h2 class="student-name">${escapeHtml(studentInfo.fullName || '')}</h2>
+          <div class="student-code">${escapeHtml(studentInfo.studentCode || '')}</div>
+          <p class="student-email">${escapeHtml(studentInfo.email || '')}</p>
           <div class="divider"></div>
           <div class="profile-info-row">
             <span>Lớp</span>
-            <strong id="profile-class">${classLine}</strong>
+            <strong id="profile-class">${escapeHtml(classLine)}</strong>
           </div>
           <div class="profile-info-row">
             <span>Điện thoại</span>
-            <strong>${studentInfo.phone || 'Chưa cung cấp'}</strong>
+            <strong>${escapeHtml(studentInfo.phone || 'Chưa cung cấp')}</strong>
           </div>
         </div>
 
@@ -605,9 +693,9 @@ function renderDashboard() {
             <div class="status-banner-main">
               <div class="status-banner-top">
                 <span class="monitor-mode-tag" id="monitor-mode-tag">${mode.label}</span>
-                <span class="status-class-line" id="status-class-line">${classLine}</span>
+                <span class="status-class-line" id="status-class-line">${escapeHtml(classLine)}</span>
               </div>
-              <div class="status-banner-value" id="status-message">${stats.monitorLabel || stats.statusMsg || 'Đang kết nối...'}</div>
+              <div class="status-banner-value" id="status-message">${escapeHtml(stats.monitorLabel || stats.statusMsg || 'Đang kết nối...')}</div>
               <div class="status-banner-sub" id="status-sub">
                 ${stats.currentPeriod > 0 && stats.currentCourseName
                   ? `Ca ${stats.currentPeriod} · ${stats.currentCourseName}`
@@ -860,9 +948,7 @@ function startStatsTicker() {
       const banner = document.querySelector('.status-banner');
       if (banner) banner.className = `card status-banner ${mode.cls}`;
 
-      const classLine = stats.className
-        ? `${stats.className}${stats.classCode ? ` (${stats.classCode})` : ''}`
-        : 'Đang xác định lớp...';
+      const classLine = computeClassLine();
       const classLineEl = document.getElementById('status-class-line');
       if (classLineEl) classLineEl.innerText = classLine;
       const profileClassEl = document.getElementById('profile-class');

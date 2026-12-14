@@ -23,6 +23,7 @@ type engine interface {
 	Reload()
 	Stop()
 	ToolbarEval(js string)
+	ContentEval(js string) // chạy script trong trang đang mở (nạp phiên LMS, xem lms_session.go)
 	SetWindowTitle(title string)
 	Focus()
 	Quit()
@@ -31,9 +32,10 @@ type engine interface {
 
 // Tin nhắn Client -> trình duyệt (stdin, mỗi dòng một JSON).
 type parentMsg struct {
-	Type   string  `json:"type"` // policy | open | focus | quit
-	Policy *Policy `json:"policy,omitempty"`
-	URL    string  `json:"url,omitempty"`
+	Type   string      `json:"type"` // policy | open | focus | quit | lms-session
+	Policy *Policy     `json:"policy,omitempty"`
+	URL    string      `json:"url,omitempty"`
+	Lms    *LmsSession `json:"lms,omitempty"`
 }
 
 // Visit là một lượt mở trang (trình duyệt -> Client qua stdout).
@@ -63,6 +65,9 @@ type Core struct {
 	lastReport  map[string]time.Time
 
 	initial string // URL mở lúc khởi động (Client yêu cầu), mở sau khi có chính sách
+
+	lms     *LmsSession // phiên LMS Client cấp, nạp vào trang lms-student một lần (lms_session.go)
+	lmsUsed bool
 
 	outMu sync.Mutex
 	out   io.Writer
@@ -122,6 +127,11 @@ func (c *Core) readParent(r io.Reader) {
 					c.go_(u)
 				}
 			})
+		case "lms-session":
+			if m.Lms != nil {
+				s := *m.Lms
+				c.eng.Dispatch(func() { c.setLmsSession(s) })
+			}
 		case "focus":
 			c.eng.Dispatch(c.eng.Focus)
 		case "quit":
@@ -272,6 +282,7 @@ func (c *Core) Loaded(raw string) {
 	c.mu.Lock()
 	title := c.title
 	c.mu.Unlock()
+	c.seedLms(raw)
 	c.report(raw, title, false, "")
 }
 
